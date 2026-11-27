@@ -1,0 +1,91 @@
+# PostgreSQL: the only stateful part. A StatefulSet gets its own PersistentVolumeClaim
+# (the Kubernetes version of the `pgdata` named volume in Compose).
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: db
+    app.kubernetes.io/part-of: nalbur
+spec:
+  selector:
+    app.kubernetes.io/name: db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: db
+    app.kubernetes.io/part-of: nalbur
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db
+        app.kubernetes.io/part-of: nalbur
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17.6   # pinned, same as in compose.yaml
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef: { name: nalbur-config, key: POSTGRES_DB }
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef: { name: nalbur-config, key: POSTGRES_USER }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: nalbur-db, key: POSTGRES_PASSWORD }
+            # A sub folder, because a fresh volume can contain lost+found and initdb refuses a non-empty folder
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+          # Same check as the Compose healthcheck
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # No storageClassName: the cluster's default StorageClass is used.
+        resources:
+          requests:
+            storage: 1Gi

@@ -1,0 +1,25 @@
+# Settings that are NOT secret. In Compose they were under `environment:` and in .env.
+# Change a value here, apply, then `kubectl -n nalbur rollout restart deployment/app`
+# (environment variables are read only when the container starts).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nalbur-config
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/part-of: nalbur
+data:
+  # API settings (read by Program.cs)
+  SHOP_NAME: "Nalbur Stok"
+  CRITICAL_STOCK_DEFAULT: "5"
+  SEED_SAMPLE_DATA: "true"
+  ASPNETCORE_ENVIRONMENT: "Production"
+
+  # Database settings, shared by db and app. The password is in the Secret, not here.
+  POSTGRES_DB: "nalbur"
+  POSTGRES_USER: "nalbur"
+  DB_HOST: "db"     # the name of the db Service
+  DB_PORT: "5432"
+
+  # Where nginx in the web Pods forwards /api and /health (the name of the app Service)
+  API_UPSTREAM: "http://app:8080"

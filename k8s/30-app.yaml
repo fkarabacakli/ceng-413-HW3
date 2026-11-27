@@ -1,0 +1,108 @@
+# The ASP.NET Core API (the `app` service from HW-2). Stateless: all data is in db.
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: app
+    app.kubernetes.io/part-of: nalbur
+spec:
+  selector:
+    app.kubernetes.io/name: app
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: app
+    app.kubernetes.io/part-of: nalbur
+spec:
+  # One replica: the API applies EF Core migrations when it starts,
+  # and two copies starting at the same time on an empty database would race.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: app
+        app.kubernetes.io/part-of: nalbur
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      # Wait for PostgreSQL before the API starts (like depends_on: service_healthy in Compose)
+      initContainers:
+        - name: wait-for-db
+          image: postgres:17.6
+          command:
+            - sh
+            - -c
+            - until pg_isready -h "$DB_HOST" -p "$DB_PORT"; do echo waiting for db; sleep 2; done
+          envFrom:
+            - configMapRef:
+                name: nalbur-config
+          securityContext:
+            runAsUser: 999   # the postgres user in this image
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+      containers:
+        - name: api
+          image: hfurkank/nalbur-api:1.1.0   # pinned tag, never :latest
+          ports:
+            - name: http
+              containerPort: 8080
+          # SHOP_NAME, CRITICAL_STOCK_DEFAULT, SEED_SAMPLE_DATA, ... from the ConfigMap
+          envFrom:
+            - configMapRef:
+                name: nalbur-config
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: nalbur-db, key: POSTGRES_PASSWORD }
+            # $(VAR) is filled in by Kubernetes from the variables above,
+            # so the password is never written in this file or in the image.
+            - name: ConnectionStrings__Nalbur
+              value: Host=$(DB_HOST);Port=$(DB_PORT);Database=$(POSTGRES_DB);Username=$(POSTGRES_USER);Password=$(POSTGRES_PASSWORD)
+          securityContext:
+            allowPrivilegeEscalation: false
+          # Startup: migrations run before the API listens; give it up to 60 s
+          # before the liveness probe may restart it.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # Readiness: /health checks the database too. If the database is down the Pod
+          # leaves the Service (no traffic) but is NOT restarted.
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Liveness: /health/live does not touch the database. It fails only when the
+          # process itself stops answering, and then a restart really helps.
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi

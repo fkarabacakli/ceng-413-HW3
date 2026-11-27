@@ -1,0 +1,70 @@
+# nginx with the React build (the `web` service from HW-2). It forwards /api and /health to app.
+# NodePort 30080 opens it from outside the cluster (Killercoda: Traffic / Ports -> 30080).
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: nalbur
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: nalbur
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: nalbur
+spec:
+  replicas: 2   # only static files, so two copies are safe
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: nalbur
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: nginx
+          image: hfurkank/nalbur-web:1.0.0   # pinned tag, never :latest
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: API_UPSTREAM
+              valueFrom:
+                configMapKeyRef: { name: nalbur-config, key: API_UPSTREAM }
+          securityContext:
+            allowPrivilegeEscalation: false
+          # /healthz is answered by nginx itself (see frontend/nginx/default.conf.template)
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi

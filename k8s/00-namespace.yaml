@@ -1,0 +1,8 @@
+# Everything for Nalbur Stok lives in its own namespace.
+# Clean up with one command: kubectl delete namespace nalbur
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nalbur
+  labels:
+    app.kubernetes.io/part-of: nalbur
